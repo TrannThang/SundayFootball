@@ -43,7 +43,7 @@ class TeamPageController {
       ${this.activeSubTab === 'upcoming' ? this.renderUpcomingView(goingPlayers, absentPlayers, pendingPlayers, isAdmin) : this.renderHistoryView(matches, isAdmin)}
     `;
 
-    if (this.activeSubTab === 'history') HomePage.startGameTimerInterval();
+    if (this.activeSubTab === 'history') MatchTimer.startInterval();
   }
 
   setSubTab(tab) {
@@ -376,7 +376,7 @@ class TeamPageController {
              in HomePage so it keeps running when switching pages. -->
         <div class="history-top-grid">
         <!-- Current Matchday Card -->
-        <div class="card" style="margin-bottom:0; background:linear-gradient(135deg, rgba(6,182,212,0.1), rgba(19,27,46,0.9)); border:1px solid rgba(6,182,212,0.3);">
+        <div class="card matchday-card" style="margin-bottom:0;">
           <div class="card-header-flex" style="margin-bottom:${isAdmin ? '10px' : '0'};">
             <div>
               <span class="section-badge">BUỔI ĐÁ HIỆN TẠI</span>
@@ -396,40 +396,22 @@ class TeamPageController {
                 </div>
               ` : ''}
             </div>
-          ` : isAdmin ? (() => {
-            const predicted = this.predictNextTeams();
-            const teamInfo = Store.getTeamInfo();
-            const teamLabels = { 1: teamInfo[1].label, 2: teamInfo[2].label, 3: teamInfo[3].label };
-            return `
-            <div style="display:flex; gap:8px; align-items:center;">
-              <select id="new-match-home" class="form-select" style="flex:1;">
-                <option value="1" ${predicted.home === 1 ? 'selected' : ''}>${teamLabels[1]}</option>
-                <option value="2" ${predicted.home === 2 ? 'selected' : ''}>${teamLabels[2]}</option>
-                <option value="3" ${predicted.home === 3 ? 'selected' : ''}>${teamLabels[3]}</option>
-              </select>
-              <span style="font-weight:800;">vs</span>
-              <select id="new-match-away" class="form-select" style="flex:1;">
-                <option value="1" ${predicted.away === 1 ? 'selected' : ''}>${teamLabels[1]}</option>
-                <option value="2" ${predicted.away === 2 ? 'selected' : ''}>${teamLabels[2]}</option>
-                <option value="3" ${predicted.away === 3 ? 'selected' : ''}>${teamLabels[3]}</option>
-              </select>
-              <button class="btn btn-primary btn-sm" onclick="TeamPage.addMatch()">➕ Thêm trận</button>
-            </div>
-            <p style="font-size:0.7rem; color:var(--text-muted); margin-top:4px;">Đã tự điền đội theo luật thắng ở lại / hòa đội lâu hơn ra sân - bạn vẫn sửa được nếu cần.</p>
-            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+          ` : isAdmin ? `
+            <p style="font-size:0.78rem; color:var(--text-secondary); margin:4px 0 8px;">Chọn đội & bấm giờ ở thẻ <strong>Trận đang đá</strong> - trận tự vào lịch sử bên dưới.</p>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
               <button class="btn btn-outline btn-sm" onclick="TeamPage.markWeekSkipped()">🌧 Đánh dấu tuần này nghỉ</button>
               <button class="btn btn-outline btn-sm" onclick="PushNotify.notifyRestWeek()">📣 Báo nghỉ cho mọi người</button>
               <button class="btn btn-outline btn-sm" onclick="PushNotify.notifyCheckinReminder()">📢 Nhắc điểm danh</button>
             </div>
-          `; })() : ''}
+          ` : ''}
         </div>
 
-        ${HomePage.renderGameTimer()}
+        ${currentSkip ? '' : MatchTimer.render(isAdmin)}
         </div>
 
         ${allDates.length === 0 ? `
           <div class="card" style="text-align:center; color:var(--text-muted); padding:20px;">
-            Chưa có trận nào được ghi nhận. Bấm "➕ Thêm trận" ở trên để bắt đầu.
+            Chưa có trận nào được ghi nhận. Bấm "▶ Bắt đầu trận" ở trên để bắt đầu.
           </div>
         ` : allDates.map(dateKey => {
           const skip = skippedWeeks.find(s => s.date === dateKey);
@@ -653,7 +635,9 @@ class TeamPageController {
     this.render();
   }
 
-  openMatchModal(matchId) {
+  // prefill (from MatchTimer): { homeScore, awayScore, startTime, endTime, goalRows }
+  // - fills the form from the live clock so only scorer names are left to pick.
+  openMatchModal(matchId, prefill = null) {
     const match = Store.getMatches().find(m => m.id === matchId);
     if (!match) return;
 
@@ -664,10 +648,11 @@ class TeamPageController {
     document.getElementById('match-teams-label').textContent = `${teamNames[match.homeTeam]} vs ${teamNames[match.awayTeam]}`;
     document.getElementById('match-home-name').textContent = teamNames[match.homeTeam];
     document.getElementById('match-away-name').textContent = teamNames[match.awayTeam];
-    document.getElementById('match-home-score').value = match.homeScore || 0;
-    document.getElementById('match-away-score').value = match.awayScore || 0;
-    document.getElementById('match-start-time').value = match.startTime || '';
-    document.getElementById('match-end-time').value = match.endTime || '';
+    const src = prefill || match;
+    document.getElementById('match-home-score').value = src.homeScore || 0;
+    document.getElementById('match-away-score').value = src.awayScore || 0;
+    document.getElementById('match-start-time').value = src.startTime || '';
+    document.getElementById('match-end-time').value = src.endTime || '';
 
     const homeAvatar = document.getElementById('match-home-avatar');
     const awayAvatar = document.getElementById('match-away-avatar');
@@ -678,7 +663,9 @@ class TeamPageController {
     const scorersContainer = document.getElementById('match-scorers-container');
     scorersContainer.innerHTML = '';
 
-    if (match.scorers && match.scorers.length > 0) {
+    if (prefill && prefill.goalRows > 0) {
+      for (let i = 0; i < prefill.goalRows; i++) this.addScorerRow('');
+    } else if (match.scorers && match.scorers.length > 0) {
       match.scorers.forEach(s => {
         // Legacy matches stored one row per scorer with a goal count; expand
         // those into one row per goal so old data still opens cleanly.
@@ -744,6 +731,7 @@ class TeamPageController {
     });
 
     Store.updateMatchResult(matchId, homeScore, awayScore, startTime, endTime, scorers);
+    MatchTimer.onResultSaved(matchId);
     App.showToast('Cập nhật tỷ số trận đấu & BXH thành công! ⚽', 'success');
     App.closeModal('match-modal');
     this.render();

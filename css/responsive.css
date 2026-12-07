@@ -209,6 +209,36 @@
   margin-top: 10px;
 }
 
+/* Match timer (Chia đội → Lịch Sử): team pickers + live matchup */
+.matchday-card {
+  background: linear-gradient(135deg, rgba(6,182,212,0.10), var(--bg-card));
+  border: 1px solid rgba(6,182,212,0.3);
+}
+.mt-pick,
+.mt-matchup {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 6px 0 4px;
+}
+.mt-pick .form-select { flex: 1; min-width: 0; }
+.mt-vs { font-weight: 800; color: var(--text-muted); }
+.mt-matchup { flex-wrap: wrap; }
+.mt-matchup strong {
+  font-size: 1.5rem;
+  font-variant-numeric: tabular-nums;
+}
+.game-timer-controls .mt-wide { grid-column: span 2; }
+.game-timer-display.is-ended { color: var(--accent-rose); }
+.mt-undo {
+  width: 100%;
+  margin-top: 6px;
+  background: transparent;
+  border: 1px dashed var(--border-color);
+  color: var(--text-muted);
+}
+
 /* Attendance Quick Action Box */
 .attendance-action-card {
   background: linear-gradient(180deg, var(--bg-card), rgba(var(--bg-surface-rgb), 0.6));
