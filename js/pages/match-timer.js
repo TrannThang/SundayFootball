@@ -34,7 +34,9 @@ class MatchTimerController {
       ended: false,
       homeScore: 0,
       awayScore: 0,
-      goalLog: [],          // sides in scoring order, for exact undo
+      goalLog: [],          // [{ side: 0|1, name }] in scoring order - exact undo + pre-filled scorers
+      pickingSide: null,    // +1 tapped, waiting for "who scored?"
+      pickAll: false,       // picker showing every player, not just that team
       startTime: '',
       endTime: '',
       status: ''
@@ -164,15 +166,60 @@ class MatchTimerController {
 
         <div class="game-timer-status" id="mt-status" role="status">${status}</div>
 
-        <div class="game-timer-goals">
-          <button class="btn btn-outline" onclick="MatchTimer.goal(0)" ${goalsDisabled ? 'disabled' : ''}>⚽ +1 ${info[home].name}</button>
-          <button class="btn btn-outline" onclick="MatchTimer.goal(1)" ${goalsDisabled ? 'disabled' : ''}>⚽ +1 ${info[away].name}</button>
-        </div>
-        ${(st.homeScore + st.awayScore > 0 && !st.ended) ? `<button class="btn btn-sm mt-undo" onclick="MatchTimer.undoGoal()">↶ Lỡ bấm - trừ bàn vừa rồi</button>` : ''}
+        ${this.renderScorerList(info)}
+
+        ${st.pickingSide !== null && !st.ended
+          ? this.renderScorerPicker(st.pickingSide === 0 ? home : away, info)
+          : `<div class="game-timer-goals">
+              <button class="btn btn-outline" onclick="MatchTimer.goal(0)" ${goalsDisabled ? 'disabled' : ''}>⚽ +1 ${info[home].name}</button>
+              <button class="btn btn-outline" onclick="MatchTimer.goal(1)" ${goalsDisabled ? 'disabled' : ''}>⚽ +1 ${info[away].name}</button>
+            </div>`}
+        ${(st.homeScore + st.awayScore > 0 && !st.ended && st.pickingSide === null) ? `<button class="btn btn-sm mt-undo" onclick="MatchTimer.undoGoal()">↶ Lỡ bấm - trừ bàn vừa rồi</button>` : ''}
 
         <div class="game-timer-controls">${controls}</div>
       </div>
     `;
+  }
+
+  goalSide(entry) {
+    return typeof entry === 'number' ? entry : entry.side; // older saved state stored bare sides
+  }
+
+  // "⚽ Đội 1: Trần Thắng, Trí · Đội 2: Hòa Nova" - visible all match long so
+  // nobody has to remember who scored.
+  renderScorerList(info) {
+    const log = this.state.goalLog || [];
+    if (log.length === 0) return '';
+    const [home, away] = this.getMatchup();
+    const names = side => log.filter(e => this.goalSide(e) === side).map(e => (e && e.name) || 'Không rõ');
+    const part = (side, team) => {
+      const n = names(side);
+      return n.length ? `<span><strong>${info[team].name}:</strong> ${n.join(', ')}</span>` : '';
+    };
+    return `<div class="mt-scorers">⚽ ${[part(0, home), part(1, away)].filter(Boolean).join(' · ')}</div>`;
+  }
+
+  scorerCandidates(team) {
+    const going = Store.getPlayers().filter(p => p.attendance === 'going');
+    if (this.state.pickAll) return Store.getPlayers();
+    const onTeam = going.filter(p => Number(p.teamId) === Number(team));
+    return onTeam.length ? onTeam : going;
+  }
+
+  renderScorerPicker(team, info) {
+    this.pickList = this.scorerCandidates(team);
+    return `
+      <div class="mt-picker">
+        <div class="mt-picker-title">Ai ghi bàn cho <strong>${info[team].name}</strong>?</div>
+        <div class="mt-picker-grid">
+          ${this.pickList.map((p, i) => `<button class="btn btn-outline btn-sm" onclick="MatchTimer.pickScorer(${i})">${p.name}</button>`).join('')}
+        </div>
+        <div class="mt-picker-actions">
+          ${this.state.pickAll ? '' : `<button class="btn btn-sm mt-undo" onclick="MatchTimer.showAllScorers()">Không thấy tên? Xem tất cả</button>`}
+          <button class="btn btn-sm mt-undo" onclick="MatchTimer.pickScorer(-1)">Không rõ / phản lưới</button>
+          <button class="btn btn-sm mt-undo" onclick="MatchTimer.cancelPick()">✕ Huỷ, không có bàn</button>
+        </div>
+      </div>`;
   }
 
   refresh() {
@@ -254,14 +301,42 @@ class MatchTimerController {
     this.refresh();
   }
 
+  // +1 only opens the "who scored?" picker; the goal counts once a name
+  // (or "không rõ") is picked. The clock keeps running meanwhile.
   goal(side) {
     if (this.state.running && this.secondsLeft() <= 0) { this.finish('time'); return; }
     if (this.state.ended) return;
-    if (side === 0) this.state.homeScore++;
-    else this.state.awayScore++;
-    (this.state.goalLog = this.state.goalLog || []).push(side);
+    this.state.pickingSide = side;
+    this.state.pickAll = false;
     this.save();
-    if (this.state.homeScore >= this.GOALS_TO_WIN || this.state.awayScore >= this.GOALS_TO_WIN) {
+    this.refresh();
+  }
+
+  showAllScorers() {
+    this.state.pickAll = true;
+    this.save();
+    this.refresh();
+  }
+
+  cancelPick() {
+    this.state.pickingSide = null;
+    this.state.pickAll = false;
+    this.save();
+    this.refresh();
+  }
+
+  pickScorer(index) {
+    const st = this.state;
+    const side = st.pickingSide;
+    if (side === null || st.ended) return;
+    const player = index >= 0 && this.pickList ? this.pickList[index] : null;
+    if (side === 0) st.homeScore++;
+    else st.awayScore++;
+    (st.goalLog = st.goalLog || []).push({ side, name: player ? player.name : '' });
+    st.pickingSide = null;
+    st.pickAll = false;
+    this.save();
+    if (st.homeScore >= this.GOALS_TO_WIN || st.awayScore >= this.GOALS_TO_WIN) {
       this.finish('goals');
       return;
     }
@@ -271,7 +346,7 @@ class MatchTimerController {
   undoGoal() {
     const st = this.state;
     const log = st.goalLog || [];
-    const side = log.length ? log.pop() : (st.homeScore > 0 ? 0 : 1);
+    const side = log.length ? this.goalSide(log.pop()) : (st.homeScore > 0 ? 0 : 1);
     if (side === 0 && st.homeScore > 0) st.homeScore--;
     else if (side === 1 && st.awayScore > 0) st.awayScore--;
     this.save();
@@ -290,6 +365,7 @@ class MatchTimerController {
     st.deadline = null;
     st.ended = true;
     st.endTime = this.nowHHMM();
+    st.pickingSide = null;
     const [home, away] = this.getMatchup();
     const info = Store.getTeamInfo();
     if (reason === 'goals') {
@@ -313,7 +389,8 @@ class MatchTimerController {
     st.ended = false;
     st.endTime = '';
     if (st.homeScore >= this.GOALS_TO_WIN || st.awayScore >= this.GOALS_TO_WIN) {
-      const side = (st.goalLog || []).pop();
+      const last = (st.goalLog || []).pop();
+      const side = last === undefined ? undefined : this.goalSide(last);
       if (side === 1 || (side === undefined && st.awayScore >= this.GOALS_TO_WIN)) st.awayScore--;
       else st.homeScore--;
     }
@@ -330,7 +407,10 @@ class MatchTimerController {
       awayScore: this.state.awayScore,
       startTime: this.state.startTime,
       endTime: this.state.endTime,
-      goalRows: this.state.homeScore + this.state.awayScore
+      // One row per goal, home team's scorers first; '' = không rõ.
+      scorers: [0, 1].flatMap(side => (this.state.goalLog || [])
+        .filter(e => this.goalSide(e) === side)
+        .map(e => (e && e.name) || ''))
     });
   }
 

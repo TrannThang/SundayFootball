@@ -635,7 +635,7 @@ class TeamPageController {
     this.render();
   }
 
-  // prefill (from MatchTimer): { homeScore, awayScore, startTime, endTime, goalRows }
+  // prefill (from MatchTimer): { homeScore, awayScore, startTime, endTime, scorers: [name|''] }
   // - fills the form from the live clock so only scorer names are left to pick.
   openMatchModal(matchId, prefill = null) {
     const match = Store.getMatches().find(m => m.id === matchId);
@@ -663,8 +663,8 @@ class TeamPageController {
     const scorersContainer = document.getElementById('match-scorers-container');
     scorersContainer.innerHTML = '';
 
-    if (prefill && prefill.goalRows > 0) {
-      for (let i = 0; i < prefill.goalRows; i++) this.addScorerRow('');
+    if (prefill && prefill.scorers && prefill.scorers.length > 0) {
+      prefill.scorers.forEach(name => this.addScorerRow(name));
     } else if (match.scorers && match.scorers.length > 0) {
       match.scorers.forEach(s => {
         // Legacy matches stored one row per scorer with a goal count; expand
