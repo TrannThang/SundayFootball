@@ -124,6 +124,91 @@
   margin-top: 4px;
 }
 
+.game-timer-card {
+  margin-bottom: 14px;
+  text-align: center;
+}
+
+.game-timer-card .card-header-flex {
+  text-align: left;
+}
+
+.game-timer-status,
+.game-timer-hint {
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+}
+
+.game-timer-status {
+  margin-top: 10px;
+}
+
+.game-timer-readout {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+}
+
+.game-timer-display {
+  margin: 4px 0 8px;
+  color: var(--accent-cyan);
+  font-size: 4.5rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.game-timer-current-time {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  border-left: 1px solid var(--border-color);
+  padding-left: 12px;
+  color: var(--text-muted);
+  font-size: 0.7rem;
+}
+
+.game-timer-current-time strong {
+  color: var(--text-secondary);
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.game-timer-matchup {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.game-timer-matchup strong {
+  font-size: 1.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.game-timer-goals,
+.game-timer-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.game-timer-goals button,
+.game-timer-controls button {
+  min-height: 46px;
+}
+
+.game-timer-controls button:first-child {
+  grid-column: span 2;
+}
+
+.game-timer-hint {
+  margin-top: 10px;
+}
+
 /* Attendance Quick Action Box */
 .attendance-action-card {
   background: linear-gradient(180deg, var(--bg-card), rgba(var(--bg-surface-rgb), 0.6));
@@ -941,6 +1026,10 @@ div#page-team .card-header-flex {
     grid-template-columns: repeat(3, 1fr);
     gap: 16px;
     align-items: start;
+  }
+
+  .team-grid-2 {
+    grid-template-columns: repeat(2, 1fr);
   }
 
   .ranking-grid {

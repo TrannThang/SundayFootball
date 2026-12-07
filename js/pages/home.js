@@ -3,6 +3,22 @@
    ========================================================================== */
 
 class HomePageController {
+  constructor() {
+    this.gameTimerDuration = 10 * 60;
+    this.gameTimer = {
+      remainingSeconds: this.gameTimerDuration,
+      deadline: null,
+      running: false,
+      homeScore: 0,
+      awayScore: 0,
+      matchIndex: 0,
+      status: 'Sẵn sàng — bấm bắt đầu khi hai đội vào sân.'
+    };
+    this.gameTimerInterval = null;
+    this.gameAudioContext = null;
+    this.gameAudioWarningShown = false;
+  }
+
   render() {
     const container = document.getElementById('page-home');
     if (!container) return;
@@ -10,6 +26,7 @@ class HomePageController {
     const players = Store.getPlayers();
     const goingCount = players.filter(p => p.attendance === 'going').length;
     const totalCount = players.length;
+    const teamCount = Store.getActiveTeamCount();
     const nextMatch = Store.getNextMatch();
     const noticeText = Store.getNotice();
     const currentUser = Auth.currentUser;
@@ -43,6 +60,8 @@ class HomePageController {
         </div>
       </div>
 
+      ${this.renderGameTimer()}
+
       <!-- Attendance + Notice sit side-by-side on desktop (see .home-grid),
            stacked on mobile - both are equally "glanceable" info, not a
            strict priority order between them. -->
@@ -67,49 +86,318 @@ class HomePageController {
         </div>
       </div>
 
-      <!-- 3 Match Round Robin Fixture Schedule -->
+      ${this.renderFixtureSchedule(teamCount)}
+    `;
+
+    this.startCountdown(nextMatch.targetDate);
+    this.startGameTimerInterval();
+  }
+
+  getGameMatchups() {
+    return Store.getActiveTeamCount() === 2 ? [[1, 2]] : [[1, 2], [2, 3], [3, 1]];
+  }
+
+  getCurrentGameMatchup() {
+    const matchups = this.getGameMatchups();
+    this.gameTimer.matchIndex %= matchups.length;
+    return matchups[this.gameTimer.matchIndex];
+  }
+
+  formatGameTimer(seconds) {
+    const safeSeconds = Math.max(0, seconds);
+    const minutes = Math.floor(safeSeconds / 60);
+    const remaining = safeSeconds % 60;
+    return `${String(minutes).padStart(2, '0')}:${String(remaining).padStart(2, '0')}`;
+  }
+
+  formatCurrentClock() {
+    const now = new Date();
+    return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  }
+
+  renderGameTimer() {
+    const teamInfo = Store.getTeamInfo();
+    const [homeTeam, awayTeam] = this.getCurrentGameMatchup();
+    const startDisabled = !this.gameTimer.running && this.gameTimer.remainingSeconds <= 0;
+    return `
+      <div class="card game-timer-card" id="game-timer-card">
+        <div class="card-header-flex">
+          <div class="card-title"><span class="card-title-icon">⏱️</span><span>Đồng hồ trận đấu</span></div>
+          <span class="section-badge">10 phút / lượt</span>
+        </div>
+        <div class="game-timer-status" id="game-timer-status" role="status">${this.gameTimer.status}</div>
+        <div class="game-timer-readout">
+          <div class="game-timer-display" id="game-timer-display" role="timer" aria-label="Thời gian còn lại">
+            ${this.formatGameTimer(this.gameTimer.running
+              ? Math.ceil(Math.max(0, this.gameTimer.deadline - Date.now()) / 1000)
+              : this.gameTimer.remainingSeconds)}
+          </div>
+          <div class="game-timer-current-time">
+            <span>Giờ hiện tại</span>
+            <strong id="game-current-clock">${this.formatCurrentClock()}</strong>
+          </div>
+        </div>
+        <div class="game-timer-matchup">
+          <span class="team-badge team-badge-${homeTeam}">${teamInfo[homeTeam].label}</span>
+          <strong id="game-timer-score">${this.gameTimer.homeScore} - ${this.gameTimer.awayScore}</strong>
+          <span class="team-badge team-badge-${awayTeam}">${teamInfo[awayTeam].label}</span>
+        </div>
+        <div class="game-timer-goals">
+          <button class="btn btn-outline" onclick="HomePage.addGameGoal(0)" ${this.gameTimer.remainingSeconds <= 0 ? 'disabled' : ''}>
+            ⚽ +1 bàn ${teamInfo[homeTeam].name}
+          </button>
+          <button class="btn btn-outline" onclick="HomePage.addGameGoal(1)" ${this.gameTimer.remainingSeconds <= 0 ? 'disabled' : ''}>
+            ⚽ +1 bàn ${teamInfo[awayTeam].name}
+          </button>
+        </div>
+        <div class="game-timer-controls">
+          <button class="btn btn-primary" id="game-timer-toggle" onclick="HomePage.toggleGameTimer()" ${startDisabled ? 'disabled' : ''}>
+            ${this.gameTimer.running ? '⏸ Tạm dừng' : '▶ Bắt đầu'}
+          </button>
+          <button class="btn btn-secondary" onclick="HomePage.resetGameTimer()">↻ Reset trận này</button>
+          <button class="btn btn-outline" id="game-timer-next" onclick="HomePage.advanceGameRound()" ${this.gameTimer.running ? 'disabled' : ''}>
+            ⏭ Lượt tiếp theo
+          </button>
+        </div>
+        <div class="game-timer-hint">Đồng hồ chạy trên thiết bị đang thao tác. Đội nào chạm 2 bàn trước sẽ kết thúc lượt; hết 10 phút sẽ có còi báo.</div>
+      </div>
+    `;
+  }
+
+  toggleGameTimer() {
+    if (this.gameTimer.running) {
+      this.gameTimer.remainingSeconds = Math.ceil(Math.max(0, this.gameTimer.deadline - Date.now()) / 1000);
+      this.gameTimer.running = false;
+      this.gameTimer.deadline = null;
+      this.stopGameTimerInterval();
+      this.gameTimer.status = 'Đã tạm dừng.';
+      if (this.gameTimer.remainingSeconds <= 0) {
+        this.finishTimedGame();
+        return;
+      }
+    } else {
+      if (this.gameTimer.remainingSeconds <= 0) return;
+      this.prepareGameTimerSound();
+      this.gameTimer.running = true;
+      this.gameTimer.deadline = Date.now() + this.gameTimer.remainingSeconds * 1000;
+      this.gameTimer.status = 'Đang thi đấu.';
+      this.startGameTimerInterval();
+    }
+    this.updateGameTimerDisplay();
+  }
+
+  startGameTimerInterval() {
+    this.stopGameTimerInterval();
+    if (!this.gameTimer.running) return;
+    this.gameTimerInterval = setInterval(() => {
+      const secondsLeft = Math.ceil(Math.max(0, this.gameTimer.deadline - Date.now()) / 1000);
+      if (secondsLeft <= 0) {
+        this.finishTimedGame();
+        return;
+      }
+      this.gameTimer.remainingSeconds = secondsLeft;
+      this.updateGameTimerDisplay();
+    }, 200);
+  }
+
+  stopGameTimerInterval() {
+    if (this.gameTimerInterval !== null) {
+      clearInterval(this.gameTimerInterval);
+      this.gameTimerInterval = null;
+    }
+  }
+
+  finishTimedGame() {
+    this.gameTimer.running = false;
+    this.gameTimer.remainingSeconds = 0;
+    this.gameTimer.deadline = null;
+    this.gameTimer.status = `Hết 10 phút! Tỉ số ${this.gameTimer.homeScore} - ${this.gameTimer.awayScore}.`;
+    this.stopGameTimerInterval();
+    this.playGameTimerSound();
+    this.refreshGameTimerCard();
+  }
+
+  addGameGoal(side) {
+    if (this.gameTimer.running) {
+      this.gameTimer.remainingSeconds = Math.ceil(Math.max(0, this.gameTimer.deadline - Date.now()) / 1000);
+      if (this.gameTimer.remainingSeconds <= 0) {
+        this.finishTimedGame();
+        return;
+      }
+    }
+    if (this.gameTimer.remainingSeconds <= 0) return;
+    if (side === 0) {
+      this.gameTimer.homeScore++;
+    } else if (side === 1) {
+      this.gameTimer.awayScore++;
+    } else {
+      App.showToast('Không xác định được đội ghi bàn.', 'error');
+      return;
+    }
+
+    if (this.gameTimer.homeScore >= 2 || this.gameTimer.awayScore >= 2) {
+      const winnerSide = this.gameTimer.homeScore >= 2 ? 0 : 1;
+      const [homeTeam, awayTeam] = this.getCurrentGameMatchup();
+      const winner = winnerSide === 0 ? homeTeam : awayTeam;
+      this.prepareGameTimerSound();
+      this.playGameTimerSound();
+      this.advanceGameRound(`Đội ${winner} thắng lượt. Đồng hồ đã reset cho trận kế tiếp.`);
+      return;
+    }
+    this.updateGameTimerDisplay();
+  }
+
+  resetGameTimer() {
+    this.gameTimer.running = false;
+    this.gameTimer.deadline = null;
+    this.gameTimer.remainingSeconds = this.gameTimerDuration;
+    this.gameTimer.homeScore = 0;
+    this.gameTimer.awayScore = 0;
+    this.gameTimer.status = 'Đã reset — sẵn sàng cho trận này.';
+    this.stopGameTimerInterval();
+    this.refreshGameTimerCard();
+  }
+
+  advanceGameRound(statusMessage) {
+    const matchups = this.getGameMatchups();
+    this.gameTimer.running = false;
+    this.gameTimer.deadline = null;
+    this.gameTimer.matchIndex = (this.gameTimer.matchIndex + 1) % matchups.length;
+    this.gameTimer.remainingSeconds = this.gameTimerDuration;
+    this.gameTimer.homeScore = 0;
+    this.gameTimer.awayScore = 0;
+    const [homeTeam, awayTeam] = this.getCurrentGameMatchup();
+    this.gameTimer.status = statusMessage
+      || `Lượt kế tiếp: Đội ${homeTeam} gặp Đội ${awayTeam}. Đồng hồ đã reset.`;
+    this.stopGameTimerInterval();
+    this.refreshGameTimerCard();
+  }
+
+  prepareGameTimerSound() {
+    const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextConstructor) {
+      if (!this.gameAudioWarningShown) {
+        App.showToast('Trình duyệt này không hỗ trợ còi báo âm thanh.', 'error');
+        this.gameAudioWarningShown = true;
+      }
+      return;
+    }
+
+    try {
+      if (!this.gameAudioContext) this.gameAudioContext = new AudioContextConstructor();
+      if (this.gameAudioContext.state === 'suspended') {
+        this.gameAudioContext.resume().catch(error => {
+          console.error('Could not activate match timer audio', error);
+          App.showToast('Không bật được âm thanh còi báo trên trình duyệt này.', 'error');
+        });
+      }
+    } catch (error) {
+      console.error('Could not initialize match timer audio', error);
+      App.showToast('Không khởi tạo được âm thanh còi báo.', 'error');
+    }
+  }
+
+  playGameTimerSound() {
+    if (!this.gameAudioContext) this.prepareGameTimerSound();
+    if (!this.gameAudioContext) return;
+    if (this.gameAudioContext.state !== 'running') {
+      this.gameAudioContext.resume()
+        .then(() => this.playGameTimerTone())
+        .catch(error => {
+          console.error('Could not resume match timer audio', error);
+          App.showToast('Không bật được âm thanh còi báo trên trình duyệt này.', 'error');
+        });
+      return;
+    }
+
+    this.playGameTimerTone();
+  }
+
+  playGameTimerTone() {
+    try {
+      const context = this.gameAudioContext;
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      const startAt = context.currentTime;
+      oscillator.type = 'square';
+      oscillator.frequency.setValueAtTime(880, startAt);
+      oscillator.connect(gain);
+      gain.connect(context.destination);
+      [0, 0.35, 0.7].forEach(offset => {
+        gain.gain.setValueAtTime(0.0001, startAt + offset);
+        gain.gain.linearRampToValueAtTime(0.35, startAt + offset + 0.025);
+        gain.gain.setValueAtTime(0.35, startAt + offset + 0.18);
+        gain.gain.linearRampToValueAtTime(0.0001, startAt + offset + 0.22);
+      });
+      oscillator.start(startAt);
+      oscillator.stop(startAt + 1);
+    } catch (error) {
+      console.error('Could not play match timer sound', error);
+      App.showToast('Không phát được còi báo âm thanh.', 'error');
+    }
+  }
+
+  updateGameTimerDisplay() {
+    const display = document.getElementById('game-timer-display');
+    if (display) {
+      const seconds = this.gameTimer.running
+        ? Math.ceil(Math.max(0, this.gameTimer.deadline - Date.now()) / 1000)
+        : this.gameTimer.remainingSeconds;
+      display.textContent = this.formatGameTimer(seconds);
+    }
+    const currentClock = document.getElementById('game-current-clock');
+    if (currentClock) {
+      const currentTime = this.formatCurrentClock();
+      if (currentClock.textContent !== currentTime) currentClock.textContent = currentTime;
+    }
+    const score = document.getElementById('game-timer-score');
+    if (score) score.textContent = `${this.gameTimer.homeScore} - ${this.gameTimer.awayScore}`;
+    const status = document.getElementById('game-timer-status');
+    if (status) status.textContent = this.gameTimer.status;
+    const toggle = document.getElementById('game-timer-toggle');
+    if (toggle) {
+      toggle.textContent = this.gameTimer.running ? '⏸ Tạm dừng' : '▶ Bắt đầu';
+      toggle.disabled = !this.gameTimer.running && this.gameTimer.remainingSeconds <= 0;
+    }
+    const next = document.getElementById('game-timer-next');
+    if (next) next.disabled = this.gameTimer.running;
+    if (this.gameTimer.remainingSeconds <= 0) {
+      document.querySelectorAll('#game-timer-card .game-timer-goals button').forEach(button => {
+        button.disabled = true;
+      });
+    }
+  }
+
+  refreshGameTimerCard() {
+    const card = document.getElementById('game-timer-card');
+    if (card) card.outerHTML = this.renderGameTimer();
+  }
+
+  renderFixtureSchedule(teamCount) {
+    const teamInfo = Store.getTeamInfo();
+    const matchups = teamCount === 3 ? [[1, 2], [2, 3], [3, 1]] : [[1, 2]];
+    return `
       <div class="card">
         <div class="card-header-flex">
           <div class="card-title">
             <span class="card-title-icon">🗓️</span>
-            <span>Lịch 3 Trận Đá Luân Phiên</span>
+            <span>${teamCount === 3 ? 'Lịch 3 Trận Đá Luân Phiên' : 'Trận Đấu Giữa 2 Đội'}</span>
           </div>
           <span class="section-badge">Sân 5 · Tối đa 7 người/đội</span>
         </div>
-
-        <div class="fixture-item">
-          <div class="fixture-team">
-            <span class="team-badge team-badge-1">Đội 1 (Cam)</span>
+        ${matchups.map(([homeTeam, awayTeam]) => `
+          <div class="fixture-item">
+            <div class="fixture-team">
+              <span class="team-badge team-badge-${homeTeam}">${teamInfo[homeTeam].label}</span>
+            </div>
+            <div class="fixture-vs">VS</div>
+            <div class="fixture-team right">
+              <span class="team-badge team-badge-${awayTeam}">${teamInfo[awayTeam].label}</span>
+            </div>
           </div>
-          <div class="fixture-vs">VS</div>
-          <div class="fixture-team right">
-            <span class="team-badge team-badge-2">Đội 2 (Xanh Lá)</span>
-          </div>
-        </div>
-
-        <div class="fixture-item">
-          <div class="fixture-team">
-            <span class="team-badge team-badge-2">Đội 2 (Xanh Lá)</span>
-          </div>
-          <div class="fixture-vs">VS</div>
-          <div class="fixture-team right">
-            <span class="team-badge team-badge-3">Đội 3 (Thường)</span>
-          </div>
-        </div>
-
-        <div class="fixture-item">
-          <div class="fixture-team">
-            <span class="team-badge team-badge-3">Đội 3 (Thường)</span>
-          </div>
-          <div class="fixture-vs">VS</div>
-          <div class="fixture-team right">
-            <span class="team-badge team-badge-1">Đội 1 (Cam)</span>
-          </div>
-        </div>
+        `).join('')}
       </div>
     `;
-
-    this.startCountdown(nextMatch.targetDate);
   }
 
   // Computes the Vietnamese weekday name from the ISO date itself, so it can
@@ -351,6 +639,7 @@ class HomePageController {
       if (hEl) hEl.textContent = String(hours).padStart(2, '0');
       if (mEl) mEl.textContent = String(mins).padStart(2, '0');
       if (sEl) sEl.textContent = String(secs).padStart(2, '0');
+      this.updateGameTimerDisplay();
     };
 
     update();

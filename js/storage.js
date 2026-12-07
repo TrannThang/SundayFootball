@@ -238,6 +238,9 @@ class DataStore {
     parsed.jerseySelectionLocked = !!parsed.jerseySelectionLocked;
     parsed.notifications = parsed.notifications || [];
     parsed.notifyLastSeen = DataStore.coerceKeyedObject(parsed.notifyLastSeen);
+    parsed.activeTeamCount = [2, 3].includes(Number(parsed.activeTeamCount))
+      ? Number(parsed.activeTeamCount)
+      : 3;
 
     return parsed;
   }
@@ -262,6 +265,7 @@ class DataStore {
       jerseyVotes: {},
       jerseyPrintInfo: {},
       jerseySelectionLocked: false,
+      activeTeamCount: 3,
       cycleChampions: []
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
@@ -277,6 +281,10 @@ class DataStore {
 
   getPlayers() {
     return this.data.players;
+  }
+
+  getActiveTeamCount() {
+    return this.data.activeTeamCount || 3;
   }
 
   getPlayerById(id) {
@@ -361,6 +369,7 @@ class DataStore {
       p.votedAt = null;
       p.votedBy = null;
     });
+    this.data.activeTeamCount = 3;
     this.data.fund.matchSession = { fee: oldSession.fee, date: dateStr, paidIds: [], customFees: {} };
 
     // "1 tháng" = 4 buổi đá thực tế, không tính theo lịch (vì có tuần nghỉ mưa).
@@ -813,43 +822,122 @@ class DataStore {
     this.save();
   }
 
-  // Only splits players who confirmed 'going' this week - absent/pending players
-  // are left out of the 3 teams entirely, not just visually dimmed.
-  autoBalanceTeams() {
+  // Only splits players who confirmed 'going' this week. Players in a locked
+  // group are kept together while the remaining teams are balanced by OVR tier.
+  autoBalanceTeams(lockedGroups = [], requestedTeamCount = 3) {
     const attendees = [...this.data.players].filter(p => p.attendance === 'going');
+    if (attendees.length === 0) return { teamCount: 0, goalkeeperCount: 0 };
 
-    attendees.sort((a, b) => b.ovr - a.ovr);
+    const teamCount = Number(requestedTeamCount);
+    if (![2, 3].includes(teamCount)) {
+      throw new RangeError('Số đội khi random phải là 2 hoặc 3.');
+    }
+    const playersById = new Map(attendees.map(player => [Number(player.id), player]));
+    const assignedIds = new Set();
+    const groups = [];
 
-    const teams = [[], [], []];
-    let forward = true;
-    let currentTeamIndex = 0;
+    lockedGroups.forEach(groupIds => {
+      const members = [...new Set(groupIds)]
+        .map(id => playersById.get(Number(id)))
+        .filter(Boolean);
+      if (members.length < 2 || members.some(player => assignedIds.has(player.id))) return;
+      members.forEach(player => assignedIds.add(player.id));
+      groups.push(members);
+    });
 
     attendees.forEach(player => {
-      teams[currentTeamIndex].push(player);
-      player.teamId = currentTeamIndex + 1;
+      if (!assignedIds.has(player.id)) groups.push([player]);
+    });
 
-      if (forward) {
-        if (currentTeamIndex === 2) {
-          forward = false;
-        } else {
-          currentTeamIndex++;
+    const getTierIndex = player => {
+      if (player.ovr >= 80) return 0;
+      if (player.ovr >= 70) return 1;
+      if (player.ovr >= 60) return 2;
+      return 3;
+    };
+    const shuffledGroups = groups
+      .map(members => ({ members, tieBreak: Math.random() }))
+      .sort((a, b) => {
+        const maxOvr = members => Math.max(...members.filter(p => p.pos !== 'GK').map(p => p.ovr), 0);
+        return maxOvr(b.members) - maxOvr(a.members) || a.tieBreak - b.tieBreak;
+      });
+
+    const fieldPlayers = attendees.filter(player => player.pos !== 'GK');
+    const targetSize = attendees.length / teamCount;
+    const targetFieldOvr = fieldPlayers.length
+      ? fieldPlayers.reduce((sum, player) => sum + player.ovr, 0) / fieldPlayers.length
+      : 0;
+    const targetTierCounts = [0, 0, 0, 0];
+    fieldPlayers.forEach(player => { targetTierCounts[getTierIndex(player)]++; });
+    const teams = Array.from({ length: teamCount }, () => ({
+      players: [],
+      fieldCount: 0,
+      fieldOvr: 0,
+      tierCounts: [0, 0, 0, 0],
+      goalkeeperCount: 0
+    }));
+
+    shuffledGroups.forEach(({ members }) => {
+      const groupFieldPlayers = members.filter(player => player.pos !== 'GK');
+      const groupTierCounts = [0, 0, 0, 0];
+      groupFieldPlayers.forEach(player => { groupTierCounts[getTierIndex(player)]++; });
+      let bestTeamIndex = 0;
+      let bestScore = Infinity;
+
+      teams.forEach((_, teamIndex) => {
+        const score = teams.reduce((total, team, index) => {
+          const receivesGroup = index === teamIndex;
+          const projectedSize = team.players.length + (receivesGroup ? members.length : 0);
+          const projectedFieldCount = team.fieldCount + (receivesGroup ? groupFieldPlayers.length : 0);
+          const projectedFieldOvr = team.fieldOvr + (receivesGroup
+            ? groupFieldPlayers.reduce((sum, player) => sum + player.ovr, 0)
+            : 0);
+          const projectedGoalkeepers = team.goalkeeperCount + (receivesGroup
+            ? members.filter(player => player.pos === 'GK').length
+            : 0);
+          const sizeScore = Math.pow(projectedSize - targetSize, 2) * 40;
+          const fieldAverage = projectedFieldCount ? projectedFieldOvr / projectedFieldCount : targetFieldOvr;
+          const ovrScore = Math.pow(fieldAverage - targetFieldOvr, 2) * 2;
+          const tierScore = team.tierCounts.reduce((tierTotal, count, tierIndex) => (
+            tierTotal + Math.pow(
+              count + (receivesGroup ? groupTierCounts[tierIndex] : 0) - targetTierCounts[tierIndex] / teamCount,
+              2
+            )
+          ), 0) * 3;
+          const goalkeeperScore = Math.pow(
+            projectedGoalkeepers - attendees.filter(player => player.pos === 'GK').length / teamCount,
+            2
+          ) * 12;
+          return total + sizeScore + ovrScore + tierScore + goalkeeperScore;
+        }, Math.random() * 0.01);
+
+        if (score < bestScore) {
+          bestScore = score;
+          bestTeamIndex = teamIndex;
         }
-      } else {
-        if (currentTeamIndex === 0) {
-          forward = true;
-        } else {
-          currentTeamIndex--;
-        }
-      }
+      });
+
+      const team = teams[bestTeamIndex];
+      team.players.push(...members);
+      team.fieldCount += groupFieldPlayers.length;
+      team.fieldOvr += groupFieldPlayers.reduce((sum, player) => sum + player.ovr, 0);
+      groupTierCounts.forEach((count, tierIndex) => { team.tierCounts[tierIndex] += count; });
+      team.goalkeeperCount += members.filter(player => player.pos === 'GK').length;
+      members.forEach(player => { player.teamId = bestTeamIndex + 1; });
     });
 
     // Update starters for pitch 5
     for (let t = 1; t <= 3; t++) {
-      const teamP = attendees.filter(p => p.teamId === t);
+      const teamP = t <= teamCount ? attendees.filter(p => p.teamId === t) : [];
       this.data.tactics.pitchStarters[t] = teamP.slice(0, 5).map(p => p.id);
     }
 
+    this.data.activeTeamCount = teamCount;
     this.save();
+    return {
+      teamCount,
+      goalkeeperCount: attendees.filter(player => player.pos === 'GK').length
+    };
   }
 
   swapPlayerTeam(playerId, targetTeamId) {

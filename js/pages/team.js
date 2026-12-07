@@ -7,6 +7,10 @@ class TeamPageController {
     this.activeSubTab = 'upcoming'; // 'upcoming' or 'history'
     this.manualEditMode = false;
     this.pitchVisible = { 1: false, 2: false, 3: false }; // per-team lineup pitch toggle, collapsed by default
+    this.pairingMode = false;
+    this.selectedPairPlayerIds = [];
+    this.lockedGroups = [];
+    this.selectedTeamCount = 3;
   }
 
   togglePitchView(teamId) {
@@ -52,22 +56,27 @@ class TeamPageController {
 
   renderUpcomingView(goingPlayers, absentPlayers, pendingPlayers, isAdmin) {
     // Team cards only show players who confirmed 'going' - absent/pending players
-    // are listed separately below, not mixed into the 3 team boxes.
+    // are listed separately below, not mixed into the active team boxes.
     const team1 = goingPlayers.filter(p => p.teamId === 1);
     const team2 = goingPlayers.filter(p => p.teamId === 2);
     const team3 = goingPlayers.filter(p => p.teamId === 3);
+    const teamCount = Store.getActiveTeamCount();
+    const goalkeepers = goingPlayers.filter(p => p.pos === 'GK');
 
     const calcAvgOvr = (teamList) => {
-      if (!teamList.length) return 0;
-      const sum = teamList.reduce((acc, p) => acc + p.ovr, 0);
-      return (sum / teamList.length).toFixed(1);
+      const fieldPlayers = teamList.filter(player => player.pos !== 'GK');
+      if (!fieldPlayers.length) return 0;
+      const sum = fieldPlayers.reduce((acc, player) => acc + player.ovr, 0);
+      return (sum / fieldPlayers.length).toFixed(1);
     };
 
     return `
       <!-- Attendance Stats Header Card -->
       <div class="card card-header-flex" style="margin-bottom:12px; padding:12px 16px;">
         <div>
-          <span style="font-size:0.8rem; color:var(--text-secondary);">Thống kê điểm danh:</span>
+          <span style="font-size:0.8rem; color:var(--text-secondary);">
+            Thống kê điểm danh: ${goingPlayers.length} người · kết quả hiện tại ${teamCount} đội
+          </span>
           <div style="font-size:1.1rem; font-weight:800;">
             <span style="color:var(--accent-emerald);">✅ Đã đi (${goingPlayers.length})</span> •
             <span style="color:var(--accent-rose);">❌ Vắng (${absentPlayers.length})</span> •
@@ -77,8 +86,12 @@ class TeamPageController {
 
         ${isAdmin ? `
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            ${this.renderTeamCountSelector()}
             <button class="btn btn-primary btn-sm" onclick="TeamPage.autoBalance()">
-              ⚡ Chia Đội Tự Động
+              ⚡ Chia ${this.selectedTeamCount} Đội Tự Động
+            </button>
+            <button class="btn btn-outline btn-sm" onclick="TeamPage.togglePairingMode()">
+              ${this.pairingMode ? '✖ Hủy ghép' : '🔗 Ghép người chơi'}
             </button>
             <button class="btn btn-secondary btn-sm" onclick="TeamPage.toggleManualEdit()">
               ${this.manualEditMode ? '✅ Xong' : '✏️ Sửa'}
@@ -90,26 +103,50 @@ class TeamPageController {
         ` : ''}
       </div>
 
+      ${isAdmin ? this.renderPairingControls(goingPlayers) : ''}
+
       <!-- 3 Teams Section - stacked on mobile, side-by-side columns on
            desktop (see .team-grid) instead of always stacking regardless
            of viewport width. -->
-      <div class="team-grid">
+      <div class="team-grid team-grid-${teamCount}">
         <!-- Team 1 Card (Orange) -->
-        ${this.renderTeamCard(1, 'Đội 1 (Áo Cam 🟠)', team1, calcAvgOvr(team1), 'var(--team-1-color)', 'team-badge-1', isAdmin)}
+        ${this.renderTeamCard(1, 'Đội 1 (Áo Cam 🟠)', team1, calcAvgOvr(team1), 'var(--team-1-color)', 'team-badge-1', isAdmin, teamCount)}
 
         <!-- Team 2 Card (Green) -->
-        ${this.renderTeamCard(2, 'Đội 2 (Áo Xanh Lá 🟢)', team2, calcAvgOvr(team2), 'var(--team-2-color)', 'team-badge-2', isAdmin)}
+        ${this.renderTeamCard(2, 'Đội 2 (Áo Xanh Lá 🟢)', team2, calcAvgOvr(team2), 'var(--team-2-color)', 'team-badge-2', isAdmin, teamCount)}
 
         <!-- Team 3 Card (Plain/no bib) -->
-        ${this.renderTeamCard(3, 'Đội 3 (Áo Thường ⚪)', team3, calcAvgOvr(team3), 'var(--team-3-color)', 'team-badge-3', isAdmin)}
+        ${teamCount === 3 ? this.renderTeamCard(3, 'Đội 3 (Áo Thường ⚪)', team3, calcAvgOvr(team3), 'var(--team-3-color)', 'team-badge-3', isAdmin, teamCount) : ''}
       </div>
+
+      ${teamCount === 2 && team3.length > 0 ? `
+        <div class="card" style="margin-top:12px;">
+          <div class="card-title" style="font-size:0.9rem;">
+            ⏳ ${team3.length} người còn ở đội 3 từ lần chia trước
+          </div>
+          <div style="font-size:0.8rem; color:var(--text-secondary); margin:4px 0 8px;">
+            Bấm “Chia Đội Tự Động” để gom và chia lại thành 2 đội; danh sách này chưa được xếp lại.
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:6px;">
+            ${team3.map(player => `<span class="section-badge">${player.name} (${player.ovr})</span>`).join('')}
+          </div>
+        </div>
+      ` : ''}
+
+      ${teamCount === 3 && goalkeepers.length < 3 ? `
+        <div class="card" style="margin-top:12px; font-size:0.85rem; color:var(--text-secondary);">
+          🧤 ${goalkeepers.length
+            ? `Có ${goalkeepers.length} thủ môn (${goalkeepers.map(player => player.name).join(', ')}) cho 3 đội — luân phiên dùng chung giữa các đội.`
+            : 'Chưa có thủ môn xác nhận đi; các đội cần luân phiên người bắt gôn.'}
+        </div>
+      ` : ''}
 
       ${absentPlayers.length > 0 ? `
         <div class="card" style="margin-top:16px;">
           <div class="card-title" style="color:var(--text-muted); font-size:0.9rem;">
             ❌ Danh sách báo vắng (${absentPlayers.length} người):
           </div>
-          ${this.manualEditMode && isAdmin ? this.renderAssignableList(absentPlayers) : this.renderVoteList(absentPlayers)}
+          ${this.manualEditMode && isAdmin ? this.renderAssignableList(absentPlayers, teamCount) : this.renderVoteList(absentPlayers)}
         </div>
       ` : ''}
 
@@ -118,9 +155,66 @@ class TeamPageController {
           <div class="card-title" style="color:var(--accent-gold); font-size:0.9rem;">
             ⏳ Chưa vote điểm danh (${pendingPlayers.length} người):
           </div>
-          ${this.manualEditMode && isAdmin ? this.renderAssignableList(pendingPlayers) : this.renderVoteList(pendingPlayers)}
+          ${this.manualEditMode && isAdmin ? this.renderAssignableList(pendingPlayers, teamCount) : this.renderVoteList(pendingPlayers)}
         </div>
       ` : ''}
+    `;
+  }
+
+  renderPairingControls(goingPlayers) {
+    if (!this.pairingMode && this.lockedGroups.length === 0) return '';
+
+    const groupedPlayerIds = new Set(this.lockedGroups.reduce((ids, group) => ids.concat(group), []));
+    return `
+      <div class="card" style="margin-bottom:12px;">
+        <div style="font-weight:800; margin-bottom:6px;">🔗 Ghép người chơi trước khi random</div>
+        <div style="font-size:0.8rem; color:var(--text-secondary); margin-bottom:10px;">
+          Chọn từ 2 người trở lên rồi bấm “Tạo nhóm”; thành viên trong nhóm sẽ luôn ở cùng đội.
+        </div>
+        ${this.pairingMode ? `
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:6px;">
+            ${goingPlayers.map(player => `
+              <label style="display:flex; align-items:center; gap:7px; padding:7px 9px; border:1px solid var(--border-color); border-radius:8px; ${groupedPlayerIds.has(player.id) ? 'opacity:0.5;' : ''}">
+                <input type="checkbox" ${this.selectedPairPlayerIds.includes(player.id) ? 'checked' : ''}
+                  ${groupedPlayerIds.has(player.id) ? 'disabled' : ''}
+                  onchange="TeamPage.togglePairPlayer(${player.id})">
+                <span>${player.name}</span>
+                <span style="margin-left:auto; color:var(--ovr-gold); font-weight:800;">${player.ovr} · ${this.getOvrTier(player.ovr)}</span>
+              </label>
+            `).join('')}
+          </div>
+          <button class="btn btn-primary btn-sm" style="margin-top:10px;"
+            onclick="TeamPage.createPairGroup()" ${this.selectedPairPlayerIds.length < 2 ? 'disabled' : ''}>
+            ➕ Tạo nhóm (${this.selectedPairPlayerIds.length} người)
+          </button>
+        ` : ''}
+        ${this.lockedGroups.length ? `
+          <div style="display:flex; flex-direction:column; gap:6px; margin-top:10px;">
+            ${this.lockedGroups.map((group, index) => `
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 10px; background:rgba(var(--bg-dark-rgb), 0.6); border-radius:8px;">
+                <span>${group.map(id => {
+                  const player = goingPlayers.find(candidate => candidate.id === id);
+                  return player ? player.name : '';
+                }).filter(Boolean).join(' + ')}</span>
+                <button class="btn btn-outline btn-sm" onclick="TeamPage.removePairGroup(${index})">Gỡ</button>
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  renderTeamCountSelector() {
+    return `
+      <label style="display:flex; align-items:center; gap:6px; font-size:0.8rem; color:var(--text-secondary);">
+        Lần chia tiếp theo:
+        <select class="form-select" style="width:auto; padding:4px 8px;"
+          onchange="TeamPage.setTeamCount(this.value)">
+          <option value="3" ${this.selectedTeamCount === 3 ? 'selected' : ''}>3 đội (mặc định)</option>
+          <option value="2" ${this.selectedTeamCount === 2 ? 'selected' : ''}>2 đội</option>
+        </select>
+      </label>
     `;
   }
 
@@ -146,7 +240,7 @@ class TeamPageController {
 
   // Manual-edit list for absent/pending players: lets admin drop any of them
   // straight into a team (this also confirms them as 'going').
-  renderAssignableList(players) {
+  renderAssignableList(players, teamCount) {
     return `
       <div style="display:flex; flex-direction:column; gap:6px; margin-top:8px;">
         ${players.map(p => `
@@ -157,9 +251,7 @@ class TeamPageController {
             </div>
             <div style="display:flex; gap:6px; align-items:center;">
               <select id="assign-team-${p.id}" class="form-select" style="padding:2px 6px; font-size:0.75rem;">
-                <option value="1">Đội 1</option>
-                <option value="2">Đội 2</option>
-                <option value="3">Đội 3</option>
+                ${this.renderTeamOptions(1, teamCount)}
               </select>
               <button class="btn btn-primary btn-sm" onclick="TeamPage.assignToTeam(${p.id})">➕ Vào đội</button>
             </div>
@@ -169,7 +261,7 @@ class TeamPageController {
     `;
   }
 
-  renderTeamCard(teamId, title, teamList, avgOvr, colorHex, badgeClass, isAdmin) {
+  renderTeamCard(teamId, title, teamList, avgOvr, colorHex, badgeClass, isAdmin, teamCount) {
     return `
       <div class="card" style="border-top: 3px solid ${colorHex}; margin-bottom:0; background:linear-gradient(180deg, color-mix(in srgb, ${colorHex} 10%, var(--bg-card)), var(--bg-card) 140px);">
         <div class="card-header-flex" style="margin-bottom:10px;">
@@ -178,7 +270,7 @@ class TeamPageController {
             <span style="font-size:0.75rem; color:var(--text-secondary);">(${teamList.length}/7 người)</span>
           </div>
           <div style="font-size:0.85rem; font-weight:800; color:var(--accent-gold); background:rgba(245,158,11,0.1); padding:2px 8px; border-radius:6px;">
-            ⭐ OVR TB: ${avgOvr}
+            ⭐ OVR TB sân: ${avgOvr}
           </div>
         </div>
 
@@ -202,13 +294,11 @@ class TeamPageController {
 
               <div style="display:flex; align-items:center; gap:10px;">
                 ${p.votedAt ? `<span style="font-size:0.68rem; color:var(--text-muted);">${App.formatRelativeTime(p.votedAt)}${p.votedBy === 'admin' ? ' • Admin' : ''}</span>` : ''}
-                <span style="font-weight:900; font-size:0.9rem; color:var(--ovr-gold);">${p.ovr}</span>
+                <span style="font-weight:900; font-size:0.9rem; color:var(--ovr-gold);">${p.ovr} · ${this.getOvrTier(p.ovr)}</span>
 
                 ${this.manualEditMode && isAdmin ? `
                   <select onchange="TeamPage.changePlayerTeam(${p.id}, this.value)" class="form-select" style="padding:2px 6px; font-size:0.75rem;">
-                    <option value="1" ${p.teamId === 1 ? 'selected' : ''}>Đội 1</option>
-                    <option value="2" ${p.teamId === 2 ? 'selected' : ''}>Đội 2</option>
-                    <option value="3" ${p.teamId === 3 ? 'selected' : ''}>Đội 3</option>
+                    ${this.renderTeamOptions(p.teamId, teamCount)}
                   </select>
                 ` : ''}
               </div>
@@ -217,6 +307,19 @@ class TeamPageController {
         </div>
       </div>
     `;
+  }
+
+  renderTeamOptions(selectedTeamId, teamCount) {
+    return Array.from({ length: teamCount }, (_, index) => index + 1)
+      .map(teamId => `<option value="${teamId}" ${Number(selectedTeamId) === teamId ? 'selected' : ''}>Đội ${teamId}</option>`)
+      .join('');
+  }
+
+  getOvrTier(ovr) {
+    if (ovr >= 80) return 'S';
+    if (ovr >= 70) return 'A+';
+    if (ovr >= 60) return 'A';
+    return 'B';
   }
 
   // Simple portrait pitch grouped by Sân 5 position zone (PIV attacking end
@@ -473,8 +576,56 @@ class TeamPageController {
   }
 
   autoBalance() {
-    Store.autoBalanceTeams();
-    App.showToast('Đã chia đội tự động cân bằng theo chỉ số OVR! ⚡', 'success');
+    const result = Store.autoBalanceTeams(this.lockedGroups, this.selectedTeamCount);
+    if (!result.teamCount) {
+      App.showToast('Chưa có ai xác nhận đi để chia đội.', 'error');
+      return;
+    }
+    App.showToast(`Đã chia ${result.teamCount} đội, cân bằng theo tier OVR! ⚡`, 'success');
+    this.render();
+  }
+
+  setTeamCount(teamCount) {
+    const count = Number(teamCount);
+    if (![2, 3].includes(count)) {
+      App.showToast('Chỉ có thể chia 2 hoặc 3 đội.', 'error');
+      return;
+    }
+    this.selectedTeamCount = count;
+    this.render();
+  }
+
+  togglePairingMode() {
+    this.pairingMode = !this.pairingMode;
+    this.selectedPairPlayerIds = [];
+    this.render();
+  }
+
+  togglePairPlayer(playerId) {
+    const id = Number(playerId);
+    this.selectedPairPlayerIds = this.selectedPairPlayerIds.includes(id)
+      ? this.selectedPairPlayerIds.filter(selectedId => selectedId !== id)
+      : [...this.selectedPairPlayerIds, id];
+    this.render();
+  }
+
+  createPairGroup() {
+    const selectedIds = this.selectedPairPlayerIds.filter(id => {
+      const player = Store.getPlayerById(id);
+      return player && player.attendance === 'going'
+        && !this.lockedGroups.some(group => group.includes(id));
+    });
+    if (selectedIds.length < 2) {
+      App.showToast('Chọn ít nhất 2 người chưa thuộc nhóm ghép.', 'error');
+      return;
+    }
+    this.lockedGroups.push(selectedIds);
+    this.selectedPairPlayerIds = [];
+    this.render();
+  }
+
+  removePairGroup(groupIndex) {
+    this.lockedGroups.splice(groupIndex, 1);
     this.render();
   }
 
