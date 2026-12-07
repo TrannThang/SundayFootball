@@ -42,6 +42,8 @@ class TeamPageController {
 
       ${this.activeSubTab === 'upcoming' ? this.renderUpcomingView(goingPlayers, absentPlayers, pendingPlayers, isAdmin) : this.renderHistoryView(matches, isAdmin)}
     `;
+
+    if (this.activeSubTab === 'history') HomePage.startGameTimerInterval();
   }
 
   setSubTab(tab) {
@@ -369,6 +371,10 @@ class TeamPageController {
 
     return `
       <div style="display:flex; flex-direction:column; gap:14px;">
+        <!-- Current matchday + match timer: side-by-side on desktop
+             (.history-top-grid), stacked on mobile. Timer state/logic lives
+             in HomePage so it keeps running when switching pages. -->
+        <div class="history-top-grid">
         <!-- Current Matchday Card -->
         <div class="card" style="margin-bottom:0; background:linear-gradient(135deg, rgba(6,182,212,0.1), rgba(19,27,46,0.9)); border:1px solid rgba(6,182,212,0.3);">
           <div class="card-header-flex" style="margin-bottom:${isAdmin ? '10px' : '0'};">
@@ -416,6 +422,9 @@ class TeamPageController {
               <button class="btn btn-outline btn-sm" onclick="PushNotify.notifyCheckinReminder()">📢 Nhắc điểm danh</button>
             </div>
           `; })() : ''}
+        </div>
+
+        ${HomePage.renderGameTimer()}
         </div>
 
         ${allDates.length === 0 ? `

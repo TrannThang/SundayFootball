@@ -60,8 +60,6 @@ class HomePageController {
         </div>
       </div>
 
-      ${this.renderGameTimer()}
-
       <!-- Attendance + Notice sit side-by-side on desktop (see .home-grid),
            stacked on mobile - both are equally "glanceable" info, not a
            strict priority order between them. -->
@@ -90,7 +88,6 @@ class HomePageController {
     `;
 
     this.startCountdown(nextMatch.targetDate);
-    this.startGameTimerInterval();
   }
 
   getGameMatchups() {

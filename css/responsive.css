@@ -125,7 +125,7 @@
 }
 
 .game-timer-card {
-  margin-bottom: 14px;
+  margin-bottom: 0;
   text-align: center;
 }
 
@@ -1006,6 +1006,7 @@ div#page-team .card-header-flex {
    layout instead of the same single centered column just stretched wider.
    ========================================================================== */
 .home-grid,
+.history-top-grid,
 .team-grid,
 .ranking-grid {
   display: flex;
@@ -1019,6 +1020,13 @@ div#page-team .card-header-flex {
     grid-template-columns: 1.3fr 1fr;
     gap: 16px;
     align-items: start;
+  }
+
+  .history-top-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    align-items: stretch;
   }
 
   .team-grid {
